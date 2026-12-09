@@ -521,6 +521,18 @@ def register(mcp,worker):
         return run('set_component_placement',component_id,position,x_axis,y_axis,fixed)
 
     @mcp.tool()
+    def check_interference(match:str='',include_hidden:bool=False,touch:bool=False,max_pairs:int=5000) -> dict:
+        """Read-only: REAL body intersections (not bounding boxes) between leaf parts of the
+        active assembly at any depth. Bbox prefilter, then native body intersection.
+        collisions = volume overlaps. touch=true also examines boxes that merely meet and
+        lists point/curve/face contacts in touching (face contact verified); without it
+        only overlapping boxes are checked and touching is just a count. match limits pairs
+        to names containing the substring; hidden components skipped unless include_hidden.
+        Overlap volume is not available. Threads are not modelled: screws in tapped holes collide.
+        """
+        return run('check_interference',match,include_hidden,touch,max_pairs)
+
+    @mcp.tool()
     def selection(operation:Literal['get','clear','select']='get',object_ids:list[str]=[]) -> dict:
         """API7 3D selection read/clear/select. Requires API7 model-object handles
         (e.g. components). API5 geometric entities may require conversion via generic API.

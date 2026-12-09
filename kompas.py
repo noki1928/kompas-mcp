@@ -43,6 +43,26 @@ def output_path(path: str, overwrite: bool = False) -> Path:
     return target
 
 
+API5_TYPELIB = '{0422828C-F174-495E-AC5D-D31014DBBE87}'
+
+
+def keep_api5_late_bound():
+    """All API5 code here is written for late-bound objects (byref outputs returned as tuples,
+    parameterless members as properties). If any pywin32 tool ever generated a makepy module
+    for kAPI5, pywin32 silently wraps returned API5 objects in typed classes and calls such as
+    GetSideParam fail with type mismatch. Forget that typelib in THIS process only; the gen_py
+    files on disk stay untouched for other tools."""
+    from win32com import client
+    from win32com.client import gencache
+    for clsid, info in list(gencache.clsidToTypelib.items()):
+        if str(info[0]).upper() == API5_TYPELIB:
+            del gencache.clsidToTypelib[clsid]
+    classes = client.CLSIDToClass.mapCLSIDToClass
+    for clsid, cls in list(classes.items()):
+        if API5_TYPELIB[1:-1] in getattr(cls, '__module__', '').upper():
+            del classes[clsid]
+
+
 class ConnectionLostError(RuntimeError):
     """A native session died; never replay a mutation in a new session."""
     def __init__(self,exc):
@@ -76,10 +96,17 @@ class Kompas(StageMixin, SafeModelingMixin, Cad3DMixin, ApiMixin, DocumentMixin,
                 raise ConnectionLostError(exc) from exc
         if self.app7 is None:
             # Obtain API7 from API5, keeping both interfaces in the same instance.
+            # API5 must stay late-bound: once a makepy module for kAPI5 exists in gen_py,
+            # GetActiveObject returns a typed wrapper whose properties (ksGetApplication7,
+            # ActiveDocument3D) become methods and every API5 caller breaks.
+            keep_api5_late_bound()
             try:
-                self.kompas = com.GetActiveObject("KOMPAS.Application.5")
+                self.kompas = com.dynamic.Dispatch(com.GetActiveObject("KOMPAS.Application.5")._oleobj_)
             except Exception:
-                self.kompas = com.Dispatch("KOMPAS.Application.5")
+                self.kompas = com.dynamic.Dispatch("KOMPAS.Application.5")
+                # A silently started instance has none of the user's documents; say so once.
+                self._instance_notice = ('No running KOMPAS was found, so a NEW instance was started: documents the '
+                                         'user had open (if KOMPAS crashed or was closed) are not in it')
             self.app7 = com.gencache.EnsureDispatch(self.kompas.ksGetApplication7)
             self.app7.Visible = True
         return self.app7
@@ -226,6 +253,35 @@ class Kompas(StageMixin, SafeModelingMixin, Cad3DMixin, ApiMixin, DocumentMixin,
         return {"stdout": buf.getvalue()[-16000:], "result": result}
 
 
+class SessionLock:
+    """Named mutex shared by every server process of this user: Claude Code runs one MCP
+    process per session, all driving the same KOMPAS. Held for one native call, on the STA thread."""
+    NAME = 'Local\\kompas-mcp-com'
+
+    def __init__(self, timeout_s=None):
+        self.timeout_ms = int(1000 * float(timeout_s if timeout_s is not None else os.getenv('KOMPAS_LOCK_TIMEOUT', '120')))
+        self.handle = None
+
+    def __enter__(self):
+        import win32event
+        if self.handle is None:
+            self.handle = win32event.CreateMutex(None, False, self.NAME)
+        state = win32event.WaitForSingleObject(self.handle, self.timeout_ms)
+        if state == win32event.WAIT_TIMEOUT:
+            raise TimeoutError(f'Another MCP session has been using KOMPAS for over {self.timeout_ms // 1000} s; '
+                               'nothing was executed. Retry when it finishes.')
+        # WAIT_ABANDONED: the previous owner process died mid-call; ownership passes to us.
+        return state == win32event.WAIT_ABANDONED
+
+    def __exit__(self, *exc):
+        import win32event
+        win32event.ReleaseMutex(self.handle)
+
+    def close(self):
+        if self.handle is not None:
+            self.handle.Close(); self.handle = None
+
+
 class ComWorker:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kompas-sta")
@@ -233,6 +289,7 @@ class ComWorker:
         self.log = AuditLog()
         self._lock=Lock()
         self._closed=False
+        self.session_lock=SessionLock()
 
     def _call(self, method, args, kwargs):
         import pythoncom
@@ -247,35 +304,49 @@ class ComWorker:
         arguments = dict(inspect.signature(func).bind(*args, **kwargs).arguments)
         document = None
         try:
-            state=getattr(self.backend,'_editing_sketch',None)
-            if state and method in {'create_document','open_document','activate_document','close_document',
-                                    'save_document','save_current_document','create_checkpoint','restore_checkpoint',
-                                    'sketch3d','create_sketch','extrusion3d','revolve','edge_operation',
-                                    'set_feature_parameters','rebuild_model','fit_view3d','add_component',
-                                    'set_component_placement','create_closed_profile','cut_through_all',
-                                    'create_model_projection','create_model_view','delete_feature',
-                                    'change_begin','change_end','change_abort'}:
-                raise RuntimeError('Finish managed sketch editing with end_sketch_edit before this operation')
-            self.backend._stage_guard(method, arguments)
-            if self.backend.app7 is not None:
-                try:
-                    doc = self.backend.app7.ActiveDocument
-                    document = int(doc.Reference) if doc is not None else None
-                except Exception:
-                    pass # Logging must not prevent status from recovering a dead COM session.
-            result = func(*args, **kwargs)
-            try:
-                self.backend._stage_note(method, result)
-            except Exception:
-                pass  # stage bookkeeping must not turn a completed CAD mutation into a failure/retry
+            with self.session_lock as abandoned:
+                result = self._invoke(method, func, args, kwargs, arguments)
+            if isinstance(result, dict):
+                notice = getattr(self.backend, '_instance_notice', None)
+                if notice:
+                    result['instance_notice'] = notice; self.backend._instance_notice = None
+                if abandoned:
+                    result['lock_notice'] = 'Another MCP process died while holding the KOMPAS lock; check documents for half-done work'
+            document = getattr(self, '_last_document', None)
             logged = '<image bytes>' if isinstance(result, bytes) else result
             self.log.record(method, arguments, result=logged, document=document,
                             elapsed=time.monotonic()-start)
             return result
         except Exception as exc:
             self.log.record(method, arguments, error=error_info(exc, method),
-                            document=document, elapsed=time.monotonic()-start)
+                            document=getattr(self, '_last_document', None), elapsed=time.monotonic()-start)
             raise
+
+    def _invoke(self, method, func, args, kwargs, arguments):
+        """Guards and the native call itself; runs while the session lock is held."""
+        self._last_document = None
+        state=getattr(self.backend,'_editing_sketch',None)
+        if state and method in {'create_document','open_document','activate_document','close_document',
+                                'save_document','save_current_document','create_checkpoint','restore_checkpoint',
+                                'sketch3d','create_sketch','extrusion3d','revolve','edge_operation',
+                                'set_feature_parameters','rebuild_model','fit_view3d','add_component',
+                                'set_component_placement','create_closed_profile','cut_through_all',
+                                'create_model_projection','create_model_view','delete_feature',
+                                'change_begin','change_end','change_abort'}:
+            raise RuntimeError('Finish managed sketch editing with end_sketch_edit before this operation')
+        self.backend._stage_guard(method, arguments)
+        if self.backend.app7 is not None:
+            try:
+                doc = self.backend.app7.ActiveDocument
+                self._last_document = int(doc.Reference) if doc is not None else None
+            except Exception:
+                pass # Logging must not prevent status from recovering a dead COM session.
+        result = func(*args, **kwargs)
+        try:
+            self.backend._stage_note(method, result)
+        except Exception:
+            pass  # stage bookkeeping must not turn a completed CAD mutation into a failure/retry
+        return result
 
     def call(self, method, *args, **kwargs):
         with self._lock:
@@ -303,6 +374,7 @@ class ComWorker:
                 self.backend._stage=None
                 self.backend = None
                 pythoncom.CoUninitialize()
+            self.session_lock.close()
         with self._lock:
             if self._closed:
                 return

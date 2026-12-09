@@ -73,6 +73,92 @@ class AssemblyMixin:
         return {'success':True,'component_id':self.registry.put(component,self._scope(),'component'),
                 'name':component.Name,'source':str(target),'position_mm':list(position),'warnings':warnings}
 
+    def _component_bodies(self,part7):
+        """API7 component -> API5 ksPart (TransferInterface ksAPI5Auto), its gabarit and solid bodies."""
+        kp=self.kompas.TransferInterface(part7,1,0)
+        if kp is None or not hasattr(kp,'GetMainBody'):
+            raise RuntimeError('TransferInterface did not return an API5 part')
+        try:
+            g=kp.GetGabarit(True,True)
+        except Exception:
+            g=kp.GetGabarit(True,True,0.,0.,0.,0.,0.,0.)  # late-bound byref outputs need placeholders
+        bounds=[float(v) for v in g[1:7]] if g and g[0] else None
+        bodies=[]
+        collection=kp.BodyCollection()
+        if collection is not None:
+            bodies=[collection.GetByIndex(i) for i in range(collection.GetCount())]
+        if not bodies and kp.GetMainBody() is not None:
+            bodies=[kp.GetMainBody()]
+        return bounds,bodies
+
+    def check_interference(self,match='',include_hidden=False,touch=False,max_pairs=5000):
+        """Real body intersections between leaf parts of the active assembly (bbox prefilter,
+        then ksBody.CheckIntersectionWithBody). Volume type 4 = collision; 1..3 = touching."""
+        import win32com.client as com
+        if not 1<=max_pairs<=100000:
+            raise ValueError('max_pairs must be 1..100000')
+        top=self._assembly7().TopPart
+        leaves,hidden,unreadable=[],[],[]
+        def walk(parts,prefix):
+            for i in range(parts.Count):
+                part=com.CastTo(parts.Item(i),'IPart7')
+                name=prefix+part.Name
+                if part.Hidden and not include_hidden:
+                    hidden.append(name); continue
+                if part.Detail:
+                    leaves.append((name,part))
+                else:
+                    walk(part.Parts,name+'/')
+        walk(top.Parts,'')
+        items,seen=[],{}
+        for name,part in leaves:
+            seen[name]=seen.get(name,0)+1
+            label=f'{name} #{seen[name]}' if seen[name]>1 else name
+            try:
+                bounds,bodies=self._component_bodies(part)
+            except Exception as exc:
+                unreadable.append({'component':label,'message':str(exc)}); continue
+            if bounds is None or not bodies:
+                unreadable.append({'component':label,'message':'no gabarit or bodies'}); continue
+            items.append({'name':label,'bounds':bounds,'bodies':bodies,
+                          'component_id':self.registry.put(part,self._scope(),'component')})
+        kinds={1:'point',2:'curve',3:'surface_contact',4:'volume'}
+        tolerance=-0.01 if touch else 0.01  # touching needs boxes that merely meet
+        needle=match.lower()
+        collisions,touching,checked,limited=[],[],0,False
+        for i in range(len(items)):
+            for j in range(i+1,len(items)):
+                a,b=items[i],items[j]
+                if needle and needle not in a['name'].lower() and needle not in b['name'].lower():
+                    continue
+                if not all(min(a['bounds'][k+3],b['bounds'][k+3])-max(a['bounds'][k],b['bounds'][k])>tolerance for k in range(3)):
+                    continue
+                if checked>=max_pairs:
+                    limited=True; break
+                checked+=1
+                types=set()
+                for body_a in a['bodies']:
+                    for body_b in b['bodies']:
+                        result=body_a.CheckIntersectionWithBody(body_b,bool(touch))
+                        if result is not None:
+                            types|={int(result.GetIntersectionType(k)) for k in range(result.GetCount())}
+                pair={'a':a['name'],'b':b['name'],'a_id':a['component_id'],'b_id':b['component_id']}
+                if 4 in types:
+                    collisions.append(pair)
+                elif types:
+                    touching.append({**pair,'types':sorted(kinds.get(t,str(t)) for t in types)})
+            if limited:
+                break
+        warnings=['Volume of an overlap is not available from the API; inspect pairs visually',
+                  'Expected overlaps: screws in unmodelled threads, press fits, compressed seals']
+        if limited:
+            warnings.append(f'max_pairs={max_pairs} reached; narrow with match')
+        if unreadable:
+            warnings.append('Some components could not be checked: see unreadable')
+        return {'success':True,'components':len(items),'pairs_checked':checked,'collisions':collisions,
+                'touching':touching if touch else len(touching),'hidden_skipped':hidden,'unreadable':unreadable,
+                'warnings':warnings}
+
     def set_component_placement(self,component_id,position,x_axis=None,y_axis=None,fixed=None):
         component=self._entity_handle(component_id)
         if len(position)!=3:

@@ -1,6 +1,6 @@
 # Tool catalog
 
-85 tools: original registrations in `server.py`, extended registrations in `extended_tools.py`. Tool schemas/docstrings are the authoritative parameter reference exposed through MCP `list_tools`. See [explicit geometry contracts](EXPLICIT_GEOMETRY.md).
+86 tools: original registrations in `server.py`, extended registrations in `extended_tools.py`. Tool schemas/docstrings are the authoritative parameter reference exposed through MCP `list_tools`. See [explicit geometry contracts](EXPLICIT_GEOMETRY.md).
 
 ## Original tools (preserved)
 
@@ -22,7 +22,7 @@ Scripts require `KOMPAS_ALLOW_SCRIPTS=1`; ordinary agent workflows should not ne
 | Camera/images | `set_standard_view`, `set_camera`, `fit_view`, `capture_viewport`, `capture_views`, `create_model_projection` |
 | Drawing | `drawing_sheet`, `create_model_view`, `set_drawing_view`, `add_dimension`, `get_document_structure`, `find_drawing_objects`, `project_model_points`, `add_model_dimension` |
 | Exports | `export_model`, `export_drawing_image`, `export_drawing_pdf`, `capture_drawing_tiles` |
-| Assembly/selection | `get_assembly_tree`, `add_component`, `set_component_placement`, `selection` |
+| Assembly/selection | `get_assembly_tree`, `add_component`, `set_component_placement`, `selection`, `check_interference` |
 | Verified through-cut | `cut_through_all` |
 | Change stages | `change_begin`, `change_status`, `change_end`, `change_abort` |
 | Stored assertions | `assert_register`, `assert_list`, `assert_remove`, `assert_check` |
@@ -38,6 +38,9 @@ Scripts require `KOMPAS_ALLOW_SCRIPTS=1`; ordinary agent workflows should not ne
 - `create_closed_profile` validates full contours and manages editing/cleanup. `extrude` now defaults to one-body join; intentional multi-body output requires `result_mode=auto/new_body`. Constructive failures can return structured `success=false`, including on original extrusion tools. Always check it.
 - Successful part mutations (`extrude`, `cut_extrude`, `cut_through_all`, `revolve`, `edge_operation`, `set_feature_parameters`, `delete_feature`) return `effect`: `verdict` (`ok`, `no_effect`, `broken`, `assertion_failed`), volume delta, body count before/after, bounds change, new feature errors and failing stored assertions. `before`/`after` are compact metrics without the per-body list.
 - A change stage (parts only) pins mutations to its document and refuses closing it. `change_abort` deletes features appended since `change_begin` (newest first), restores parameters edited through `set_feature_parameters`, and verifies the start metrics; it refuses when pre-existing features were deleted, renamed or reordered. It is not KOMPAS Undo (see `STABILITY.md`). `change_end` refuses a `broken`/`assertion_failed` verdict unless `force=true`. Stages and assertions are process-local.
+- `check_interference` walks leaf parts of the active assembly at any depth (hidden ones skipped by default), prefilters pairs by assembly-space gabarit, then calls `ksBody.CheckIntersectionWithBody` on every body pair. `collisions` are volume overlaps; `touching` covers point/curve/face contact (listed with `touch=true`). Overlap volume is not available.
+- Every native call holds the per-user named mutex `Local\kompas-mcp-com`, so several MCP processes (one per Claude Code session) never interleave inside one KOMPAS. Waiting longer than `KOMPAS_LOCK_TIMEOUT` (default 120 s) fails without executing. A lock left by a dead process is taken over and reported as `lock_notice`. Stages remain process-local: another session may still edit between two calls.
+- If no KOMPAS was running and the server had to start one, the next result carries `instance_notice`: the user's previously open documents are not in that instance.
 - `set_component_placement` translations and normalized orthogonal axes are tested, including save/reopen. Camera uses a dedicated user projection instead of changing read-only standard orientations. Detailed tested scope is in `COVERAGE.md`.
 
 ## Generic example

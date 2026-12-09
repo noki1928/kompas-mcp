@@ -25,6 +25,7 @@ Original scope: repair and verify the existing 68 tools, not add new CAD operati
 .\.venv\Scripts\python.exe tests/smoke_extended.py
 .\.venv\Scripts\python.exe tests/smoke_stability.py
 .\.venv\Scripts\python.exe tests/smoke_stages.py
+.\.venv\Scripts\python.exe tests/smoke_interference.py
 ```
 
 Run live suites sequentially: they share one KOMPAS instance and must not compete for its active document. Unit tests use mocks and can run independently. Currently **56 unit tests pass**.
@@ -66,6 +67,10 @@ Final completed verification on the revised code: stability `20261002-002455-569
 A live probe in a new part document established: every COM sketch/feature creation is its own KOMPAS Undo record, and `IDocumentFrame.ExecuteKompasCommand(ksCMEditUndo=57643)` / `ksCMEditRedo=57644` remove/restore them. `IKompasDocument3D.UndoContainer=True` groups records, but our extrusion contract failed inside the group because metrics did not change until the container closed. Closing the probe document afterwards crashed `kStudy.exe` (0xc0000005 / 0xc000041d in `VCRUNTIME140.dll`), taking unrelated open user documents with it.
 
 Therefore change stages do NOT use Undo: `change_abort` deletes appended features and restores recorded parameter edits, then verifies body count/volume/bounds. Do not run Undo/UndoContainer experiments while user documents are open. Stage regression: `tests/smoke_stages.py` (`artifacts/stages-20261109-225026-520901/`, `passed.json`). The other suites were rerun on this code with `passed.json`: explicit `20261109-225109-152635`, extended `20261109-225231-738790`, stability `20261109-225325-703021`. Unit total: 79.
+
+## Interference, session lock and API5 late binding, 2026-12-09
+
+`check_interference`, the cross-process `SessionLock` and `instance_notice` were added. While verifying them, every live suite failed: a makepy module for kAPI5 had appeared in `gen_py` (created 2026-11-25 by another pywin32 tool), so pywin32 wrapped returned API5 objects in typed classes (`ksGetApplication7` became a method; `GetSideParam` failed with 0x80020005 type mismatch). `keep_api5_late_bound()` now forgets that typelib in-process before connecting; the disk cache is untouched. All five suites then completed with `passed.json`: interference `20261209-101022-757020`, stages `20261209-101036-802883`, explicit `20261209-101107-662507`, extended `20261209-101228-590910`, stability `20261209-101319-596705`. Unit total: 86.
 
 ## Temporary quarter-cut drawing workflow: not completed
 
