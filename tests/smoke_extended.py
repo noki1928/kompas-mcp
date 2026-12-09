@@ -21,7 +21,7 @@ async def main():
     OUT.mkdir(parents=True)
     report=[]; owned=set(); initial_active=None; initial=set()
     params=StdioServerParameters(command=sys.executable,args=[str(ROOT/'server.py')],
-                                env={**os.environ,'KOMPAS_ALLOW_SCRIPTS':'0'})
+                                env={**os.environ,'KOMPAS_ALLOW_SCRIPTS':'0','KOMPAS_TOOLSET':'full'})
     async with stdio_client(params) as (read,write):
         async with ClientSession(read,write) as session:
             await session.initialize()

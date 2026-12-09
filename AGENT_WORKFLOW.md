@@ -13,6 +13,10 @@ The agent interprets tasks, selects geometry and decides corrections. MCP perfor
 9. Save CDW before `export_drawing_pdf`; render `export_drawing_image` and, for dense sheets, `capture_drawing_tiles`. Inspect layout, readability and PDF print scale.
 10. `export_model` for STEP/STL; report native files, exported files, measured invariants and remaining limitations.
 
+## Code mode
+
+With `KOMPAS_ALLOW_CODE=1`, prefer one `run_code` snippet for chains whose next step does not need a human decision: survey → filter large face/edge lists in code → build → read `effect.verdict` in code and `raise` on anything but `ok`. Return a compact `result`, not raw tool output. Use `code_api(query)` / `code_api(names=[...])` instead of guessing signatures. On failure read `calls`: everything before `failed_tool` was applied; continue from there instead of re-running the snippet. Wrap the snippet's mutations in `change_begin`/`change_end` so `change_abort` can revert a half-done run.
+
 ## When a semantic tool is missing
 
 Use `sdk_catalog(interface=...)` and `describe_object(target)` to find installed members. Fetch exact enums with `api_constants`. Navigate one property at a time with `kompas_api_call`; cast base objects to official interfaces as necessary. Pass returned handles using `{object_id: ...}`. Calls need `allow_mutation=true`, including read methods. Never invent a member based on its English name. Declared SDK availability is not evidence of runtime success.

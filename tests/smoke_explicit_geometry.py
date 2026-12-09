@@ -20,7 +20,7 @@ def rectangle(x=0,y=0,w=10,h=5):
 
 async def main():
     OUT.mkdir(parents=True); report=[]; owned=set(); initial=None
-    params=StdioServerParameters(command=sys.executable,args=[str(ROOT/'server.py')],env={**os.environ,'KOMPAS_ALLOW_SCRIPTS':'0'})
+    params=StdioServerParameters(command=sys.executable,args=[str(ROOT/'server.py')],env={**os.environ,'KOMPAS_ALLOW_SCRIPTS':'0','KOMPAS_TOOLSET':'full'})
     async with stdio_client(params) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()

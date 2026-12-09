@@ -11,6 +11,7 @@
   - `.\.venv\Scripts\python.exe tests/smoke_stability.py`
   - `.\.venv\Scripts\python.exe tests/smoke_stages.py`
   - `.\.venv\Scripts\python.exe tests/smoke_interference.py`
+  - `.\.venv\Scripts\python.exe tests/smoke_code_mode.py` (starts its server with `KOMPAS_ALLOW_CODE=1`)
 - These three suites launch their own MCP processes with scripts disabled, but share the same KOMPAS instance. Do not operate CAD concurrently. Only a final `artifacts/<run>/passed.json` certifies a complete run; partial reports/PASS lines do not.
 - Repo-local `opencode.json` is ignored, contains absolute machine-specific paths, and currently enables unrestricted Python scripts. Do not assume its script policy matches the test subprocesses. Reconnect only `kompas` after backend/tool-schema changes; the running server does not reload edits.
 - Claude Code connects the server from the committed `.mcp.json` (relative `.venv` interpreter, scripts disabled); prefer it over ad-hoc stdio client scripts, which lose handles between runs.
@@ -24,6 +25,8 @@
 - Every failure (original or extended tool, raised or rejected) is protocol `isError=true` with the same JSON (`success=false`, diagnostics, `failures`, `cleanup`) in `structuredContent` and the text block (`diagnostics.tool_result`). Clients still read `success`.
 - Constructive operations fail only on feature errors they introduced; pre-existing broken user features are reported as `preexisting_feature_errors`, not blocking.
 - `ComWorker._invoke` runs guards and the native call under `SessionLock` (named mutex `Local\kompas-mcp-com`, shared by every server process of the user). Keep anything that touches COM inside it. `connect()` sets `_instance_notice` when it had to start KOMPAS; the worker attaches it to the next dict result.
+- `code_mode.py` (registered last in `server.py`) keeps every registered tool in its `library` and exposes them to snippets ONLY through `Tool.run` (same pydantic validation as a client call), bridged from the snippet thread to the event loop. With the core toolset it then unlists everything not in `CORE`. Never give snippets the worker, backend or COM objects; new tools appear in code mode automatically (unlisted unless added to `CORE`), so add anything that must stay out to `EXCLUDED`.
+- The committed `.mcp.json` enables code mode, so a Claude Code session here sees only the 24 core tools. Live suites set `KOMPAS_TOOLSET=full` because they call unlisted tools directly.
 - `stages.py` owns mutation `effect` (verdict/deltas/new errors/assertion failures), change stages and stored assertions. `ComWorker` calls `_stage_guard` before and `_stage_note` after each method; add new model-mutating methods to `STAGE_MUTATIONS`. Stage rollback deletes appended features and restores parameters; never build it on KOMPAS Undo/UndoContainer (a live probe crashed KOMPAS, see `STABILITY.md`).
 
 ## CAD traps and safety

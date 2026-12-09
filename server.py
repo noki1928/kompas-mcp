@@ -179,6 +179,8 @@ def execute_python_script(code: str) -> dict:
 
 from extended_tools import register
 register(mcp, worker)
+import code_mode
+code_mode.register(mcp)
 
 if __name__ == "__main__":
     try:

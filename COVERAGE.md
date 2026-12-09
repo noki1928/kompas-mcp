@@ -1,6 +1,6 @@
 # Actual coverage (2026-10-01)
 
-Environment: Windows, Python 3.13, KOMPAS-3D v25 Study, installed official API5/API7 TLBs. MCP publishes **86 tools**. This count is not a claim of complete CAD API coverage. Eight explicit-coordinate/contract convenience tools are documented in `EXPLICIT_GEOMETRY.md`.
+Environment: Windows, Python 3.13, KOMPAS-3D v25 Study, installed official API5/API7 TLBs. MCP has **88 tools**; with code mode the client lists the 24-tool core set and reaches the rest through `run_code`. This count is not a claim of complete CAD API coverage. Eight explicit-coordinate/contract convenience tools are documented in `EXPLICIT_GEOMETRY.md`.
 
 ## Live-tested through MCP, Python-script tool disabled
 
@@ -26,6 +26,7 @@ Combined: **271 MCP calls, all 76 published tool names exercised**, including in
 | Drawing | A4 portrait/stamp, three model-source views, true 50 mm linear dimension, typed geometry coordinates and nominal-value reading |
 | Drawing export | Native 300 dpi PNG, native PDF with `%PDF-` signature, 150 dpi sheet tiles |
 | Assembly | Two linked components, translation with origin readback, recursive tree, rebuild, PNG, A3D save |
+| Code mode (`smoke_code_mode.py`, 2026-12-09) | One snippet: new part, box, top face chosen in code from a 500-face list, explicit-axis hole profile, cut, analytic volume (7 tool calls, 1.1 kB response); failure stops at the right line with the applied-call log; stage + caught `KompasToolError` + abort in one snippet; `import` and excluded tools rejected; `code_api` listing/docs |
 | Interference (`smoke_interference.py`, 2026-12-09) | Four 20 mm cubes in a new assembly: volume collision #1/#2 reported, face contact #2/#3 reported as `surface_contact` with `touch=true`, free cube never paired, `match` narrowing; `instance_notice` on a server-started KOMPAS |
 | Stages/assertions (`smoke_stages.py`, 2026-11-09) | `effect` on extrude/cut/parameter edit/delete; abort removing a cut and restoring an edited depth to the start volume; document pinning and close refusal; `assertion_failed` blocking `change_end` until forced; assert register/list/check/remove |
 

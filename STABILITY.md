@@ -26,6 +26,7 @@ Original scope: repair and verify the existing 68 tools, not add new CAD operati
 .\.venv\Scripts\python.exe tests/smoke_stability.py
 .\.venv\Scripts\python.exe tests/smoke_stages.py
 .\.venv\Scripts\python.exe tests/smoke_interference.py
+.\.venv\Scripts\python.exe tests/smoke_code_mode.py
 ```
 
 Run live suites sequentially: they share one KOMPAS instance and must not compete for its active document. Unit tests use mocks and can run independently. Currently **56 unit tests pass**.
@@ -71,6 +72,12 @@ Therefore change stages do NOT use Undo: `change_abort` deletes appended feature
 ## Interference, session lock and API5 late binding, 2026-12-09
 
 `check_interference`, the cross-process `SessionLock` and `instance_notice` were added. While verifying them, every live suite failed: a makepy module for kAPI5 had appeared in `gen_py` (created 2026-11-25 by another pywin32 tool), so pywin32 wrapped returned API5 objects in typed classes (`ksGetApplication7` became a method; `GetSideParam` failed with 0x80020005 type mismatch). `keep_api5_late_bound()` now forgets that typelib in-process before connecting; the disk cache is untouched. All five suites then completed with `passed.json`: interference `20261209-101022-757020`, stages `20261209-101036-802883`, explicit `20261209-101107-662507`, extended `20261209-101228-590910`, stability `20261209-101319-596705`. Unit total: 86.
+
+## Code mode, 2026-12-09
+
+`run_code`/`code_api` (`code_mode.py`) added. Six suites completed with `passed.json` on this code: code mode `20261209-103155-099073`, interference `20261209-103224-650286`, stages `20261209-103239-470758`, explicit `20261209-103316-116381`, extended `20261209-103432-451370`, stability `20261209-103522-645301`. Code mode restricts builtins but is not a sandbox; the server keeps it opt-in via `KOMPAS_ALLOW_CODE=1`, which the committed `.mcp.json` sets.
+
+The core toolset (24 listed tools, the rest reachable only through `run_code`) was then verified: unit total 102; code mode `20261209-103946-041025` (asserts the 24-tool listing and builds through unlisted `sketch3d`/`find_faces`), interference `20261209-104006-284935`, stages `20261209-104021-319970`, explicit `20261209-104052-792179`, extended `20261209-104209-664343`, stability `20261209-104258-566292`.
 
 ## Temporary quarter-cut drawing workflow: not completed
 
